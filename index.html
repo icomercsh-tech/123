@@ -1200,32 +1200,38 @@ function yahooSym(h) {
 function yahooUrls(sym) {
   var direct = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=5d';
   var enc = encodeURIComponent(direct);
-  var list = [
+  var urls = [
     'https://proxy.corsfix.com/?' + direct,
     'https://api.allorigins.win/raw?url=' + enc,
     'https://api.cors.lol/?url=' + enc
   ];
+  var out = urls.map(function (u, i) { return { i: i, url: u }; });
   if (goodProxy > 0) {
-    var pick = list.splice(goodProxy - 1, 1)[0];
-    list.unshift(pick);
+    out.sort(function (a, b) { return (a.i === goodProxy - 1 ? -1 : 0) - (b.i === goodProxy - 1 ? -1 : 0); });
   }
-  return list;
+  return out;
 }
 var goodProxy = 0;
+var provFails = [0, 0, 0];
+var provDead = [false, false, false];
+
 async function yahooPrice(sym) {
   var urls = yahooUrls(sym);
-  for (var i = 0; i < urls.length; i++) {
+  for (var k = 0; k < urls.length; k++) {
+    var i = urls[k].i;
+    if (provDead[i]) continue;
     try {
-      var j = await getJson(urls[i], 6000);
+      var j = await getJson(urls[k].url, 4500);
       var res = j && j.chart && j.chart.result && j.chart.result[0];
-      if (!res) continue;
-      var p = n(res.meta && res.meta.regularMarketPrice);
-      if (!p) {
+      var p = res ? n(res.meta && res.meta.regularMarketPrice) : 0;
+      if (!p && res) {
         var q = (res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close) || [];
-        for (var k = q.length - 1; k >= 0; k--) { if (n(q[k]) > 0) { p = n(q[k]); break; } }
+        for (var m = q.length - 1; m >= 0; m--) { if (n(q[m]) > 0) { p = n(q[m]); break; } }
       }
-      if (p > 0) { goodProxy = i + 1; return p; }
-    } catch (e) {}
+      if (p > 0) { goodProxy = i + 1; provFails[i] = 0; return p; }
+      provFails[i]++;
+    } catch (e) { provFails[i]++; }
+    if (provFails[i] >= 2) provDead[i] = true;
   }
   return 0;
 }
@@ -1256,13 +1262,7 @@ async function refreshPrices(onlyFx) {
   } catch (e) {}
 
   if (!onlyFx) {
-    var list = S.holdings.filter(function (h) { return h.ticker && (h.market === 'KR' || h.market === 'US'); });
-    for (var i = 0; i < list.length; i++) {
-      var p = await yahooPrice(yahooSym(list[i]));
-      if (p > 0) { list[i].price = Math.round(p * 1000) / 1000; list[i].priceAt = nowIso(); upd++; }
-      else fail++;
-      if (i < list.length - 1) await sleep(140);
-    }
+    provFails = [0, 0, 0]; provDead = [false, false, false];
     var coins = S.holdings.filter(function (h) { return h.market === 'COIN' && h.ticker; });
     if (coins.length) {
       var ids = [], byId = {};
@@ -1272,7 +1272,7 @@ async function refreshPrices(onlyFx) {
       });
       if (ids.length) {
         try {
-          var cj = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=' + ids.join(',') + '&vs_currencies=usd', 8000);
+          var cj = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=' + ids.join(',') + '&vs_currencies=usd', 7000);
           coins.forEach(function (h) {
             var id = byId[h.id], v = id && cj && cj[id] && cj[id].usd;
             if (n(v) > 0) { h.price = n(v); h.priceAt = nowIso(); upd++; } else fail++;
@@ -1281,6 +1281,16 @@ async function refreshPrices(onlyFx) {
           fail += coins.length;
         }
       }
+    }
+
+    var list = S.holdings.filter(function (h) { return h.ticker && (h.market === 'KR' || h.market === 'US'); });
+    var started = Date.now();
+    for (var i = 0; i < list.length; i++) {
+      if (Date.now() - started > 26000) { fail += list.length - i; break; }
+      var p = await yahooPrice(yahooSym(list[i]));
+      if (p > 0) { list[i].price = Math.round(p * 1000) / 1000; list[i].priceAt = nowIso(); upd++; }
+      else fail++;
+      if (i < list.length - 1) await sleep(120);
     }
     if (upd > 0) S.priceUpdated = nowIso();
   }
