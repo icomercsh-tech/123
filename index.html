@@ -1256,6 +1256,7 @@ async function refreshPrices(onlyFx) {
   render();
   var fxOk = false, upd = 0, fail = 0;
   try {
+  try {
     var j = await getJson('https://open.er-api.com/v6/latest/USD', 8000);
     var rate = n(j && j.rates && j.rates.KRW);
     if (rate > 500) { S.fx = Math.round(rate * 100) / 100; S.fxUpdated = nowIso(); fxOk = true; }
@@ -1294,6 +1295,7 @@ async function refreshPrices(onlyFx) {
     }
     if (upd > 0) S.priceUpdated = nowIso();
   }
+  } catch (e) { fail = fail || 1; }
 
   busy = false;
   save();
